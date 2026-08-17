@@ -1,0 +1,1 @@
+export async function preview(id:string,body:unknown){return fetch(`/api/v1/migration-plans/${id}/preview`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json())}

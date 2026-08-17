@@ -1,0 +1,11 @@
+openapi: 3.0.3
+info: {title: Field Migration Center API, version: 1.0.0}
+paths:
+  /api/v1/migration-plans/{id}/preview:
+    post:
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: immutable preview}, '422': {description: blocking risks}}
+  /api/v1/migration-plans/{id}/confirm:
+    post:
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {'201': {description: claimed execution}, '409': {description: version conflict}}

@@ -1,0 +1,1 @@
+<script setup lang="ts">const stages=['数据包预检','字段映射','只读预演','确认执行','失败恢复']</script><template><main><header><h1>现场数据迁移中心</h1><p>版本映射、风险预检与可恢复执行</p></header><ol><li v-for="stage in stages" :key="stage">{{stage}}</li></ol><section><h2>待处理迁移</h2><p>选择项目和模板版本开始预检。</p></section></main></template>

@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: migration
+      POSTGRES_USER: migration
+      POSTGRES_PASSWORD: migration
+    ports: ["5433:5432"]
+    volumes: [migration-data:/var/lib/postgresql/data]
+  server:
+    build: .
+    environment:
+      DATABASE_URL: postgres://migration:migration@postgres:5432/migration?sslmode=disable
+    ports: ["8080:8080"]
+    depends_on: [postgres]
+volumes:
+  migration-data:
