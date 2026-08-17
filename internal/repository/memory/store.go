@@ -17,10 +17,12 @@ type Store struct {
 	checkpoints  map[string]domain.Checkpoint
 	ledger       map[string][]domain.LedgerEntry
 	fingerprints map[string]bool
+	sources      map[string]domain.SourceSnapshot
+	intake       map[string]domain.IntakeBatch
 }
 
 func NewStore() *Store {
-	return &Store{templates: map[string]domain.TemplateVersion{}, packages: map[string]domain.DataPackage{}, plans: map[string]domain.Plan{}, runs: map[string]domain.Run{}, claims: map[string]string{}, checkpoints: map[string]domain.Checkpoint{}, ledger: map[string][]domain.LedgerEntry{}, fingerprints: map[string]bool{}}
+	return &Store{templates: map[string]domain.TemplateVersion{}, packages: map[string]domain.DataPackage{}, plans: map[string]domain.Plan{}, runs: map[string]domain.Run{}, claims: map[string]string{}, checkpoints: map[string]domain.Checkpoint{}, ledger: map[string][]domain.LedgerEntry{}, fingerprints: map[string]bool{}, sources: map[string]domain.SourceSnapshot{}, intake: map[string]domain.IntakeBatch{}}
 }
 func (s *Store) PutTemplate(_ context.Context, v domain.TemplateVersion) error {
 	s.mu.Lock()
@@ -115,4 +117,49 @@ func (s *Store) ListLedger(_ context.Context, id string) ([]domain.LedgerEntry, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]domain.LedgerEntry(nil), s.ledger[id]...), nil
+}
+
+func (s *Store) FindSourceByDigest(_ context.Context, projectID, digest string) (domain.SourceSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, snapshot := range s.sources {
+		if snapshot.ProjectID == projectID && snapshot.Digest == digest {
+			return snapshot, nil
+		}
+	}
+	return domain.SourceSnapshot{}, domain.ErrNotFound
+}
+
+func (s *Store) ApplyIntake(_ context.Context, batch domain.IntakeBatch, accepted []domain.SourceSnapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, snapshot := range accepted {
+		s.sources[snapshot.ProjectID+":"+snapshot.SourceID+":"+snapshot.Digest] = snapshot
+		s.ledger[batch.ID] = append(s.ledger[batch.ID], domain.LedgerEntry{
+			ProjectID:   snapshot.ProjectID,
+			PlanID:      batch.ID,
+			SourceID:    snapshot.SourceID,
+			Fingerprint: snapshot.Digest,
+			Target:      snapshot.Target,
+		})
+	}
+	s.intake[batch.ID] = batch
+	return nil
+}
+
+func (s *Store) SaveIntakeReview(_ context.Context, batch domain.IntakeBatch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.intake[batch.ID] = batch
+	return nil
+}
+
+func (s *Store) GetIntakeReview(_ context.Context, batchID string) (domain.IntakeBatch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	batch, ok := s.intake[batchID]
+	if !ok {
+		return domain.IntakeBatch{}, domain.ErrNotFound
+	}
+	return batch, nil
 }

@@ -24,8 +24,55 @@ func NewRouter(service *app.Service, logger *zap.Logger) *gin.Engine {
 	api := r.Group("/api/v1")
 	api.POST("/migration-plans/:id/preview", h.preview)
 	api.POST("/migration-plans/:id/confirm", h.confirm)
+	api.POST("/projects/:id/intake-reviews", h.submitIntake)
+	api.GET("/intake-reviews/:id", h.getIntakeReview)
+	api.POST("/intake-reviews/:id/resolve", h.resolveIntake)
 	_ = logger
 	return r
+}
+
+type intakeInput struct {
+	BatchID    string                   `json:"batch_id" validate:"required"`
+	Candidates []domain.IntakeCandidate `json:"candidates" validate:"required,min=1"`
+}
+
+func (h *Handler) submitIntake(c *gin.Context) {
+	var in intakeInput
+	if c.ShouldBindJSON(&in) != nil || h.validate.Struct(in) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "VALIDATION_ERROR"})
+		return
+	}
+	batch, err := h.service.SubmitIntake(c.Request.Context(), in.BatchID, c.Param("id"), in.Candidates)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, batch)
+}
+
+func (h *Handler) getIntakeReview(c *gin.Context) {
+	batch, err := h.service.IntakeReview(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, batch)
+}
+
+func (h *Handler) resolveIntake(c *gin.Context) {
+	var in struct {
+		Choices map[string]domain.ReviewChoice `json:"choices" validate:"required"`
+	}
+	if c.ShouldBindJSON(&in) != nil || h.validate.Struct(in) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "VALIDATION_ERROR"})
+		return
+	}
+	batch, err := h.service.ResolveIntake(c.Request.Context(), c.Param("id"), in.Choices)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, batch)
 }
 func (h *Handler) fail(c *gin.Context, err error) {
 	status := 500
