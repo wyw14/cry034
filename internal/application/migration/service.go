@@ -28,7 +28,7 @@ type Store interface {
 	CommitSegment(context.Context, domain.Run, []domain.LedgerEntry, domain.Checkpoint) error
 	GetCheckpoint(context.Context, string) (domain.Checkpoint, error)
 	ListLedger(context.Context, string) ([]domain.LedgerEntry, error)
-	FindSourceByDigest(context.Context, string, string) (domain.SourceSnapshot, error)
+	GetSourceSnapshot(context.Context, string, string) (domain.SourceSnapshot, error)
 	ApplyIntake(context.Context, domain.IntakeBatch, []domain.SourceSnapshot) error
 	SaveIntakeReview(context.Context, domain.IntakeBatch) error
 	GetIntakeReview(context.Context, string) (domain.IntakeBatch, error)
@@ -175,18 +175,36 @@ func (s *Service) SubmitIntake(ctx context.Context, batchID, projectID string, c
 	}
 	accepted := make([]domain.SourceSnapshot, 0, len(candidates))
 	for _, candidate := range candidates {
-		digest := domain.ContentDigest(candidate.Target)
-		if _, err := s.store.FindSourceByDigest(ctx, projectID, digest); err == nil {
-			continue
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return domain.IntakeBatch{}, err
-		}
-		accepted = append(accepted, domain.SourceSnapshot{
+		incoming := domain.SourceSnapshot{
 			ProjectID: projectID,
 			SourceID:  candidate.SourceID,
-			Digest:    digest,
+			Digest:    domain.ContentDigest(candidate.Target),
 			Target:    candidate.Target,
-		})
+		}
+		existing, err := s.store.GetSourceSnapshot(ctx, projectID, candidate.SourceID)
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			accepted = append(accepted, incoming)
+		case err != nil:
+			return domain.IntakeBatch{}, err
+		case existing.Digest == incoming.Digest:
+			continue
+		default:
+			batch.Conflicts = append(batch.Conflicts, domain.SourceConflict{
+				SourceID:       candidate.SourceID,
+				ExistingDigest: existing.Digest,
+				IncomingDigest: incoming.Digest,
+				Existing:       existing.Target,
+				Incoming:       candidate.Target,
+			})
+		}
+	}
+	if len(batch.Conflicts) > 0 {
+		batch.State = domain.IntakeAwaitingDecision
+		if err := s.store.SaveIntakeReview(ctx, batch); err != nil {
+			return domain.IntakeBatch{}, err
+		}
+		return batch, nil
 	}
 	if err := s.store.ApplyIntake(ctx, batch, accepted); err != nil {
 		return domain.IntakeBatch{}, err
@@ -198,23 +216,45 @@ func (s *Service) IntakeReview(ctx context.Context, batchID string) (domain.Inta
 	return s.store.GetIntakeReview(ctx, batchID)
 }
 
-func (s *Service) ResolveIntake(ctx context.Context, batchID string, _ map[string]domain.ReviewChoice) (domain.IntakeBatch, error) {
+func (s *Service) ResolveIntake(ctx context.Context, batchID string, choices map[string]domain.ReviewChoice) (domain.IntakeBatch, error) {
 	batch, err := s.store.GetIntakeReview(ctx, batchID)
 	if err != nil {
 		return domain.IntakeBatch{}, err
 	}
+	if batch.State != domain.IntakeAwaitingDecision {
+		return domain.IntakeBatch{}, domain.ErrInvalidState
+	}
+	conflicted := make(map[string]domain.SourceConflict, len(batch.Conflicts))
+	for _, conflict := range batch.Conflicts {
+		choice, ok := choices[conflict.SourceID]
+		if !ok || (choice != domain.KeepExisting && choice != domain.AcceptIncoming) {
+			return domain.IntakeBatch{}, domain.ErrDecisionRequired
+		}
+		conflicted[conflict.SourceID] = conflict
+	}
 	accepted := make([]domain.SourceSnapshot, 0, len(batch.Candidates))
 	for _, candidate := range batch.Candidates {
-		accepted = append(accepted, domain.SourceSnapshot{
-			ProjectID: batch.ProjectID,
-			SourceID:  candidate.SourceID,
-			Digest:    domain.ContentDigest(candidate.Target),
-			Target:    candidate.Target,
-		})
+		_, hasConflict := conflicted[candidate.SourceID]
+		if hasConflict && choices[candidate.SourceID] == domain.KeepExisting {
+			continue
+		}
+		if hasConflict || !sourceAlreadyCurrent(ctx, s.store, batch.ProjectID, candidate) {
+			accepted = append(accepted, domain.SourceSnapshot{
+				ProjectID: batch.ProjectID,
+				SourceID:  candidate.SourceID,
+				Digest:    domain.ContentDigest(candidate.Target),
+				Target:    candidate.Target,
+			})
+		}
 	}
 	batch.State = domain.IntakeApplied
 	if err := s.store.ApplyIntake(ctx, batch, accepted); err != nil {
 		return domain.IntakeBatch{}, err
 	}
 	return batch, nil
+}
+
+func sourceAlreadyCurrent(ctx context.Context, store Store, projectID string, candidate domain.IntakeCandidate) bool {
+	existing, err := store.GetSourceSnapshot(ctx, projectID, candidate.SourceID)
+	return err == nil && existing.Digest == domain.ContentDigest(candidate.Target)
 }

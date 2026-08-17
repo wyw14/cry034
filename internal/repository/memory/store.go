@@ -119,23 +119,25 @@ func (s *Store) ListLedger(_ context.Context, id string) ([]domain.LedgerEntry, 
 	return append([]domain.LedgerEntry(nil), s.ledger[id]...), nil
 }
 
-func (s *Store) FindSourceByDigest(_ context.Context, projectID, digest string) (domain.SourceSnapshot, error) {
+func (s *Store) GetSourceSnapshot(_ context.Context, projectID, sourceID string) (domain.SourceSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, snapshot := range s.sources {
-		if snapshot.ProjectID == projectID && snapshot.Digest == digest {
-			return snapshot, nil
-		}
+	snapshot, ok := s.sources[projectID+":"+sourceID]
+	if !ok {
+		return domain.SourceSnapshot{}, domain.ErrNotFound
 	}
-	return domain.SourceSnapshot{}, domain.ErrNotFound
+	return snapshot, nil
 }
 
 func (s *Store) ApplyIntake(_ context.Context, batch domain.IntakeBatch, accepted []domain.SourceSnapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if batch.State != domain.IntakeApplied {
+		return domain.ErrDecisionRequired
+	}
+	entries := make([]domain.LedgerEntry, 0, len(accepted))
 	for _, snapshot := range accepted {
-		s.sources[snapshot.ProjectID+":"+snapshot.SourceID+":"+snapshot.Digest] = snapshot
-		s.ledger[batch.ID] = append(s.ledger[batch.ID], domain.LedgerEntry{
+		entries = append(entries, domain.LedgerEntry{
 			ProjectID:   snapshot.ProjectID,
 			PlanID:      batch.ID,
 			SourceID:    snapshot.SourceID,
@@ -143,6 +145,10 @@ func (s *Store) ApplyIntake(_ context.Context, batch domain.IntakeBatch, accepte
 			Target:      snapshot.Target,
 		})
 	}
+	for _, snapshot := range accepted {
+		s.sources[snapshot.ProjectID+":"+snapshot.SourceID] = snapshot
+	}
+	s.ledger[batch.ID] = append(s.ledger[batch.ID], entries...)
 	s.intake[batch.ID] = batch
 	return nil
 }
@@ -150,6 +156,9 @@ func (s *Store) ApplyIntake(_ context.Context, batch domain.IntakeBatch, accepte
 func (s *Store) SaveIntakeReview(_ context.Context, batch domain.IntakeBatch) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if batch.State != domain.IntakeAwaitingDecision || len(batch.Conflicts) == 0 {
+		return domain.ErrInvalidState
+	}
 	s.intake[batch.ID] = batch
 	return nil
 }

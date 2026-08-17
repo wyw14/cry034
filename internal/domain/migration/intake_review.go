@@ -3,9 +3,12 @@ package migration
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 )
+
+var ErrDecisionRequired = errors.New("source conflict requires a decision")
 
 type IntakeState string
 
