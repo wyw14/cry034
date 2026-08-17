@@ -84,10 +84,12 @@ type Plan struct {
 	State                                                PlanState
 	Rules                                                []MappingRule
 	Preview                                              Preview
+	Source                                               PackageSnapshot
 	Version                                              int64
 }
 type Checkpoint struct {
 	PlanID          string
+	PackageChecksum string
 	CommittedOffset int
 	ObservedRows    int
 	UpdatedAt       time.Time

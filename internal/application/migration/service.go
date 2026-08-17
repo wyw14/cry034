@@ -59,7 +59,7 @@ func (s *Service) Preview(ctx context.Context, planID, packageID, templateID str
 		mapped, unknown = domain.AnalyzeFields(pkg.Rows[0], rules)
 	}
 	preview := domain.Preview{PlanID: planID, Risks: risks, InputRows: len(pkg.Rows), MappedFields: mapped, UnknownFields: unknown}
-	plan := domain.Plan{ID: planID, ProjectID: pkg.ProjectID, PackageID: packageID, TemplateID: templateID, Rules: rules, State: domain.Previewed, Preview: preview, Version: 1}
+	plan := domain.Plan{ID: planID, ProjectID: pkg.ProjectID, PackageID: packageID, TemplateID: templateID, Rules: rules, State: domain.Previewed, Preview: preview, Source: domain.CapturePackageSnapshot(pkg), Version: 1}
 	return preview, s.store.PutPlan(ctx, plan)
 }
 func (s *Service) Confirm(ctx context.Context, planID, key string) (domain.Run, error) {
@@ -87,6 +87,9 @@ func (s *Service) Confirm(ctx context.Context, planID, key string) (domain.Run, 
 	return run, err
 }
 func (s *Service) Execute(ctx context.Context, run domain.Run, segmentSize int, failAtOffset int) error {
+	if segmentSize <= 0 {
+		return fmt.Errorf("segment size must be positive")
+	}
 	plan, err := s.store.GetPlan(ctx, run.PlanID)
 	if err != nil {
 		return err
@@ -95,7 +98,19 @@ func (s *Service) Execute(ctx context.Context, run domain.Run, segmentSize int, 
 	if err != nil {
 		return err
 	}
-	cp, _ := s.store.GetCheckpoint(ctx, plan.ID)
+	if err := plan.Source.ValidatePackage(pkg); err != nil {
+		return err
+	}
+	cp, checkpointErr := s.store.GetCheckpoint(ctx, plan.ID)
+	if checkpointErr != nil && !errors.Is(checkpointErr, domain.ErrNotFound) {
+		return checkpointErr
+	}
+	if checkpointErr != nil {
+		cp = domain.Checkpoint{PlanID: plan.ID}
+	}
+	if err := plan.Source.ValidateCheckpoint(cp); err != nil {
+		return err
+	}
 	for start := cp.CommittedOffset; start < len(pkg.Rows); start += segmentSize {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -112,7 +127,7 @@ func (s *Service) Execute(ctx context.Context, run domain.Run, segmentSize int, 
 			}
 			entries = append(entries, domain.LedgerEntry{ProjectID: plan.ProjectID, PlanID: plan.ID, SourceID: row.SourceID, Fingerprint: domain.Fingerprint(plan.ProjectID, row.SourceID, target), Target: target})
 		}
-		checkpoint := domain.Checkpoint{PlanID: plan.ID, CommittedOffset: end, ObservedRows: len(pkg.Rows), UpdatedAt: s.clock.Now()}
+		checkpoint := domain.Checkpoint{PlanID: plan.ID, PackageChecksum: plan.Source.Checksum, CommittedOffset: end, ObservedRows: len(pkg.Rows), UpdatedAt: s.clock.Now()}
 		if start == failAtOffset {
 			return errors.New("injected segment failure")
 		}

@@ -40,7 +40,7 @@ func (s *Store) GetTemplate(_ context.Context, id string) (domain.TemplateVersio
 func (s *Store) PutPackage(_ context.Context, v domain.DataPackage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.packages[v.ID] = v
+	s.packages[v.ID] = domain.ClonePackage(v)
 	return nil
 }
 func (s *Store) GetPackage(_ context.Context, id string) (domain.DataPackage, error) {
@@ -50,7 +50,7 @@ func (s *Store) GetPackage(_ context.Context, id string) (domain.DataPackage, er
 	if !ok {
 		return v, domain.ErrNotFound
 	}
-	return v, nil
+	return domain.ClonePackage(v), nil
 }
 func (s *Store) PutPlan(_ context.Context, v domain.Plan) error {
 	s.mu.Lock()
