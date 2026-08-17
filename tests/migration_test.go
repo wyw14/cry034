@@ -124,3 +124,49 @@ func TestBackupPreservesCommittedBoundary(t *testing.T) {
 		t.Fatalf("manifest %#v", m)
 	}
 }
+
+func TestMigrationAppliesMappingConversions001(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+	now := time.Now()
+	if err := store.PutTemplate(ctx, domain.TemplateVersion{ID: "tpl-conversion", ProjectID: "p1", Number: 3, State: domain.Published, PublishedAt: &now, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	pkg := domain.NewPackage("pkg-conversion", "p1", "json", []domain.DataRow{{
+		SourceID: "reading-1",
+		Fields: []domain.PackageField{
+			{Name: "temperature_f", Value: 68.0},
+			{Name: "condition_code", Value: "A"},
+		},
+	}})
+	if err := store.PutPackage(ctx, pkg); err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(store, clock{}, zap.NewNop())
+	rules := []domain.MappingRule{
+		{Source: "temperature_f", Target: "temperature_c", Mode: "unit", FromUnit: "F", ToUnit: "C"},
+		{Source: "condition_code", Target: "condition", Mode: "enum", Enum: map[string]string{"A": "active", "I": "inactive"}},
+		{Source: "operator_note", Target: "note", Mode: "direct", DefaultValue: "未填写"},
+	}
+	if _, err := svc.Preview(ctx, "plan-conversion", pkg.ID, "tpl-conversion", rules); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.Confirm(ctx, "plan-conversion", "conversion-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Execute(ctx, run, 1, -1); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.ListLedger(ctx, "plan-conversion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("ledger entries=%d, want 1", len(entries))
+	}
+	got := entries[0].Target
+	if got["temperature_c"] != 20.0 || got["condition"] != "active" || got["note"] != "未填写" {
+		t.Fatalf("converted target=%#v, want temperature_c=20 condition=active note=未填写", got)
+	}
+}
