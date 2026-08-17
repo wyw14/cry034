@@ -2,9 +2,7 @@ package migration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -140,24 +138,4 @@ func applyRules(row domain.DataRow, rules []domain.MappingRule) (map[string]any,
 		}
 	}
 	return target, nil
-}
-func (s *Service) Backup(ctx context.Context, planID string) ([]byte, error) {
-	cp, err := s.store.GetCheckpoint(ctx, planID)
-	if err != nil {
-		return nil, err
-	}
-	manifest := domain.BackupManifest{SchemaVersion: 1, PlanID: planID, ObservedRows: cp.ObservedRows, CommittedOffset: cp.CommittedOffset}
-	raw, _ := json.Marshal(manifest)
-	manifest.Checksum = fmt.Sprintf("%x", len(raw))
-	return json.Marshal(manifest)
-}
-func DecodeBackup(raw []byte) (domain.BackupManifest, error) {
-	var m domain.BackupManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return m, err
-	}
-	if m.SchemaVersion != 1 || m.CommittedOffset < 0 || m.CommittedOffset > m.ObservedRows {
-		return m, errors.New("invalid backup manifest")
-	}
-	return m, nil
 }
