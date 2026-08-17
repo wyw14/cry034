@@ -124,3 +124,32 @@ func TestBackupPreservesCommittedBoundary(t *testing.T) {
 		t.Fatalf("manifest %#v", m)
 	}
 }
+
+func TestConfirmRejectsTemplateChangedAfterPreview004(t *testing.T) {
+	svc, store := setup(t)
+	ctx := context.Background()
+	if _, err := svc.Preview(ctx, "plan-template-snapshot", "pkg", "tpl-v2", rules()); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := store.GetTemplate(ctx, "tpl-v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Number++
+	changed.Version++
+	changed.Fields = []domain.FieldDefinition{{
+		Name:     "temperature_c",
+		Type:     "decimal",
+		Unit:     "C",
+		Required: true,
+		Enum:     map[string]string{"cold": "低温", "hot": "高温"},
+	}}
+	if err := store.PutTemplate(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.Confirm(ctx, "plan-template-snapshot", "confirm-after-template-change"); err == nil {
+		t.Fatal("confirmation accepted a template revision that differs from the preview")
+	}
+}
