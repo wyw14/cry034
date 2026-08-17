@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	app "github.com/wyw14/cry034/internal/application/migration"
 	domain "github.com/wyw14/cry034/internal/domain/migration"
@@ -122,5 +123,34 @@ func TestBackupPreservesCommittedBoundary(t *testing.T) {
 	}
 	if m.CommittedOffset != 2 || m.ObservedRows != 3 {
 		t.Fatalf("manifest %#v", m)
+	}
+}
+
+func TestBackupRejectsTamperedCommittedOffset003(t *testing.T) {
+	svc, _ := setup(t)
+	ctx := context.Background()
+	if _, err := svc.Preview(ctx, "backup-plan", "pkg", "tpl-v2", rules()); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.Confirm(ctx, "backup-plan", "backup-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Execute(ctx, run, 2, 2); err == nil {
+		t.Fatal("expected injected failure after the first two rows")
+	}
+	raw, err := svc.Backup(ctx, "backup-plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DecodeBackup(raw); err != nil {
+		t.Fatalf("untouched backup should decode: %v", err)
+	}
+	tampered := bytes.Replace(raw, []byte(`"committed_offset":2`), []byte(`"committed_offset":1`), 1)
+	if bytes.Equal(tampered, raw) {
+		t.Fatalf("test could not locate committed_offset in backup: %s", raw)
+	}
+	if manifest, err := app.DecodeBackup(tampered); err == nil {
+		t.Fatalf("tampered backup was accepted with committed_offset=%d and checksum=%q", manifest.CommittedOffset, manifest.Checksum)
 	}
 }
