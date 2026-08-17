@@ -96,6 +96,10 @@ func (s *Service) Execute(ctx context.Context, run domain.Run, segmentSize int, 
 		return err
 	}
 	cp, _ := s.store.GetCheckpoint(ctx, plan.ID)
+	transformer, err := newRowTransformer(plan.Rules)
+	if err != nil {
+		return err
+	}
 	for start := cp.CommittedOffset; start < len(pkg.Rows); start += segmentSize {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -106,7 +110,7 @@ func (s *Service) Execute(ctx context.Context, run domain.Run, segmentSize int, 
 		}
 		entries := make([]domain.LedgerEntry, 0, end-start)
 		for _, row := range pkg.Rows[start:end] {
-			target, err := applyRules(row, plan.Rules)
+			target, err := transformer.Apply(row)
 			if err != nil {
 				return err
 			}
@@ -123,23 +127,11 @@ func (s *Service) Execute(ctx context.Context, run domain.Run, segmentSize int, 
 	return nil
 }
 func applyRules(row domain.DataRow, rules []domain.MappingRule) (map[string]any, error) {
-	src := map[string]any{}
-	for _, f := range row.Fields {
-		src[f.Name] = f.Value
+	transformer, err := newRowTransformer(rules)
+	if err != nil {
+		return nil, err
 	}
-	target := map[string]any{}
-	for _, rule := range rules {
-		value, ok := src[rule.Source]
-		if !ok {
-			value = rule.DefaultValue
-		}
-		if rule.Mode == "retain_as_metadata" {
-			target["metadata."+rule.Source] = value
-		} else {
-			target[rule.Target] = value
-		}
-	}
-	return target, nil
+	return transformer.Apply(row)
 }
 func (s *Service) Backup(ctx context.Context, planID string) ([]byte, error) {
 	cp, err := s.store.GetCheckpoint(ctx, planID)
