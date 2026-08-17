@@ -14,6 +14,7 @@ var (
 	ErrNotFound         = errors.New("not found")
 	ErrConflict         = errors.New("conflict")
 	ErrTemplateInactive = errors.New("template is not active")
+	ErrTemplateChanged  = errors.New("template changed after preview")
 	ErrBlockingRisk     = errors.New("migration has blocking risks")
 	ErrInvalidState     = errors.New("invalid migration state")
 )
@@ -84,6 +85,7 @@ type Plan struct {
 	State                                                PlanState
 	Rules                                                []MappingRule
 	Preview                                              Preview
+	TemplateBinding                                      TemplateBinding
 	Version                                              int64
 }
 type Checkpoint struct {
@@ -128,6 +130,9 @@ func (p Plan) CanConfirm(t TemplateVersion) error {
 	}
 	if !t.Active() || t.ID != p.TemplateID {
 		return ErrTemplateInactive
+	}
+	if err := p.TemplateBinding.Validate(t); err != nil {
+		return err
 	}
 	for _, r := range p.Preview.Risks {
 		if r.Blocking {

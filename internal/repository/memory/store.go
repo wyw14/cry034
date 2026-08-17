@@ -25,7 +25,7 @@ func NewStore() *Store {
 func (s *Store) PutTemplate(_ context.Context, v domain.TemplateVersion) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.templates[v.ID] = v
+	s.templates[v.ID] = cloneTemplate(v)
 	return nil
 }
 func (s *Store) GetTemplate(_ context.Context, id string) (domain.TemplateVersion, error) {
@@ -35,7 +35,23 @@ func (s *Store) GetTemplate(_ context.Context, id string) (domain.TemplateVersio
 	if !ok {
 		return v, domain.ErrNotFound
 	}
-	return v, nil
+	return cloneTemplate(v), nil
+}
+
+func cloneTemplate(template domain.TemplateVersion) domain.TemplateVersion {
+	cloned := template
+	cloned.Fields = make([]domain.FieldDefinition, len(template.Fields))
+	for index, field := range template.Fields {
+		cloned.Fields[index] = field
+		if field.Enum == nil {
+			continue
+		}
+		cloned.Fields[index].Enum = make(map[string]string, len(field.Enum))
+		for key, value := range field.Enum {
+			cloned.Fields[index].Enum[key] = value
+		}
+	}
+	return cloned
 }
 func (s *Store) PutPackage(_ context.Context, v domain.DataPackage) error {
 	s.mu.Lock()

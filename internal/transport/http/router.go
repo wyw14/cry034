@@ -34,6 +34,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		status, code = 404, "NOT_FOUND"
 	} else if errors.Is(err, domain.ErrConflict) {
 		status, code = 409, "CONFLICT"
+	} else if errors.Is(err, domain.ErrTemplateChanged) {
+		status, code = 409, "TEMPLATE_CHANGED_AFTER_PREVIEW"
 	} else if errors.Is(err, domain.ErrBlockingRisk) || errors.Is(err, domain.ErrTemplateInactive) {
 		status, code = 422, "PLAN_NOT_EXECUTABLE"
 	}

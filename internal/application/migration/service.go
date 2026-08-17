@@ -59,7 +59,7 @@ func (s *Service) Preview(ctx context.Context, planID, packageID, templateID str
 		mapped, unknown = domain.AnalyzeFields(pkg.Rows[0], rules)
 	}
 	preview := domain.Preview{PlanID: planID, Risks: risks, InputRows: len(pkg.Rows), MappedFields: mapped, UnknownFields: unknown}
-	plan := domain.Plan{ID: planID, ProjectID: pkg.ProjectID, PackageID: packageID, TemplateID: templateID, Rules: rules, State: domain.Previewed, Preview: preview, Version: 1}
+	plan := domain.Plan{ID: planID, ProjectID: pkg.ProjectID, PackageID: packageID, TemplateID: templateID, Rules: rules, State: domain.Previewed, Preview: preview, TemplateBinding: domain.BindTemplate(tpl), Version: 1}
 	return preview, s.store.PutPlan(ctx, plan)
 }
 func (s *Service) Confirm(ctx context.Context, planID, key string) (domain.Run, error) {
