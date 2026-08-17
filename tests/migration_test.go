@@ -124,3 +124,43 @@ func TestBackupPreservesCommittedBoundary(t *testing.T) {
 		t.Fatalf("manifest %#v", m)
 	}
 }
+
+func TestResumeRejectsChangedPackageAfterCheckpoint002(t *testing.T) {
+	svc, store := setup(t)
+	ctx := context.Background()
+	if _, err := svc.Preview(ctx, "resume-plan", "pkg", "tpl-v2", rules()); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.Confirm(ctx, "resume-plan", "resume-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Execute(ctx, run, 1, 1); err == nil {
+		t.Fatal("expected the injected second-segment failure")
+	}
+	changed := domain.NewPackage("pkg", "p1", "json", []domain.DataRow{
+		{SourceID: "r1", Fields: []domain.PackageField{{Name: "temperature", Value: 20.0}}},
+		{SourceID: "r2", Fields: []domain.PackageField{{Name: "temperature", Value: 210.0}}},
+		{SourceID: "r3", Fields: []domain.PackageField{{Name: "temperature", Value: 220.0}}},
+	})
+	if err := store.PutPackage(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Execute(ctx, run, 1, -1); err == nil {
+		t.Fatal("resume accepted a package whose content changed after the checkpoint")
+	}
+	cp, err := store.GetCheckpoint(ctx, "resume-plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.CommittedOffset != 1 {
+		t.Fatalf("checkpoint advanced to %d after source replacement, want 1", cp.CommittedOffset)
+	}
+	entries, err := store.ListLedger(ctx, "resume-plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("ledger mixed %d rows from two package revisions, want 1 committed row", len(entries))
+	}
+}
